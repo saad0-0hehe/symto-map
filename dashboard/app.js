@@ -274,7 +274,8 @@ function paintOverview() {
     () => paintStory(),
     () => paintCensusSpotlight(cities),
     () => paintCensus(cities),
-    () => paintSimulator()
+    () => paintSimulator(),
+    () => refreshTsneForRegion()
   ]) {
     try { fn(); } catch (err) { console.error("[SymptoMap] Section error:", err); }
   }
@@ -822,7 +823,8 @@ const aboutHtml = `<p>SymptoMap PK separates <b>public infrastructure context</b
   `<div class="dialog-row"><b>Public Infrastructure (Section 04):</b> HOT OpenStreetMap Health Facilities (Dec 2026, HDX — 4,331 mapped hospitals &amp; clinics nationwide) and Bureau of Statistics Punjab official Government Hospitals &amp; Beds (2023), paired with PBS 2023 Census (Karachi = 7 districts including Keamari).</div>` +
   `<div class="dialog-row"><b>Online Specialist Prototype (Find a Specialist):</b> Dec 2026 Oladoc listings demonstrate an India eSanjeevani-style online directory. Missing private fees (6.9%) display the specialty median estimate; private fees are never imputed onto government facilities.</div>` +
   `<div class="dialog-row"><b>Audit Note:</b> Lahore shows 0 Dentists in the raw Oladoc snapshot due to a source scrape gap.</div>` +
-  `<div class="dialog-row"><b>Symptom Mining (Section 03):</b> Wikidata, NHS, and MedlinePlus reference data (1,248 conditions, 193 symptoms). Descriptive only — not medical diagnosis.</div>`;
+  `<div class="dialog-row"><b>Symptom Mining (Section 03):</b> Wikidata, NHS, and MedlinePlus reference data (1,248 conditions, 193 symptoms). Descriptive only — not medical diagnosis.</div>` +
+  `<div class="dialog-row"><b>3D Manifolds &amp; Data Mining Lab (Sections 06–07):</b> Compares linear <b>3D PCA</b> vs. non-linear <b>3D t-SNE</b> &amp; <b>3D UMAP</b>; evaluates <b>Ward Hierarchical</b>, <b>K-Means</b>, <b>Louvain</b>, <b>DBSCAN</b>, and <b>HDBSCAN</b> (with outlier detection); and benchmarks <b>Apriori vs. FP-Growth</b> (<code>mlxtend</code>) across 1,248 symptom transactions.</div>`;
 
 function districtDialog() {
   const rows = data.districts.slice().sort((a, b) => a.province.localeCompare(b.province) || a.pbs_district.localeCompare(b.pbs_district));
@@ -1047,8 +1049,1401 @@ function paintSimulator() {
   host.innerHTML = html;
 }
 
-$("#motionToggle").onchange = e => document.documentElement.classList.toggle("motion-on", e.target.checked);
+$("#motionToggle").onchange = e => {
+  document.documentElement.classList.toggle("motion-on", e.target.checked);
+  if (tsneState.initialized) requestTsneDraw();
+};
 ["#simTele", "#simRotate", "#simLocal"].forEach(id => { const el = $(id); if (el) el.onchange = paintSimulator; });
+
+/* ============================================================================
+ * SECTION 06: ZERO-DEPENDENCY 3D t-SNE MULTI-FEATURE EXPLORER
+ * ============================================================================ */
+const TSNE_PALETTE = [
+  "#38BDF8", "#FB7185", "#34D399", "#FBBF24", "#A78BFA", "#2DD4BF",
+  "#F97316", "#60A5FA", "#F472B6", "#4ADE80", "#E879F9", "#FACC15",
+  "#22D3EE", "#FB923C", "#818CF8", "#A3E635"
+];
+
+const PROVINCE_COLORS = {
+  "Punjab": "#38BDF8",
+  "Sindh": "#F472B6",
+  "KPK": "#34D399",
+  "Balochistan": "#FBBF24",
+  "ICT": "#A78BFA"
+};
+
+const tsneState = {
+  initialized: false,
+  mode: "diseases",        // "diseases" | "cities"
+  proj: "tsne",            // "tsne" | "umap" | "pca"
+  colorBy: "cluster",      // mode-dependent
+  points: [],              // normalized + raw 3D points for active dataset
+  projected: [],           // cached screen projections for hit-testing
+  selectedId: null,
+  hoveredId: null,
+  isolatedGroup: null,
+  neighbors: [],           // [{ point, dist }]
+  autoRotate: true,
+  showLabels: true,
+  rotY: 0.62,
+  rotX: 0.36,
+  zoom: 1.08,
+  targetRotY: 0.62,
+  targetRotX: 0.36,
+  targetZoom: 1.08,
+  dragging: false,
+  dragMoved: false,
+  lastX: 0,
+  lastY: 0,
+  velY: 0,
+  velX: 0,
+  rafId: null,
+  inViewport: true,
+  needsDraw: true
+};
+
+const PROJ_LABELS = {
+  tsne: { title: "3D t-SNE", axes: ["t-SNE 1", "t-SNE 2", "t-SNE 3"] },
+  umap: { title: "3D UMAP", axes: ["UMAP 1", "UMAP 2", "UMAP 3"] },
+  pca:  { title: "3D PCA",  axes: ["PC 1", "PC 2", "PC 3"] }
+};
+
+function heatColor(t) {
+  const u = Math.max(0, Math.min(1, t));
+  // Teal (#22D3EE) -> Gold (#FACC15) -> Coral (#FB7185)
+  let r, g, b;
+  if (u < 0.5) {
+    const k = u * 2;
+    r = Math.round(34 + (250 - 34) * k);
+    g = Math.round(211 + (204 - 211) * k);
+    b = Math.round(238 + (21 - 238) * k);
+  } else {
+    const k = (u - 0.5) * 2;
+    r = Math.round(250 + (251 - 250) * k);
+    g = Math.round(204 + (113 - 204) * k);
+    b = Math.round(21 + (133 - 21) * k);
+  }
+  return `rgb(${r},${g},${b})`;
+}
+
+function getTsneColorOptions(mode) {
+  if (mode === "cities") {
+    return [
+      { value: "tier", label: "City tier (Hub vs Regional)" },
+      { value: "hdbscan", label: "HDBSCAN (density + outliers)" },
+      { value: "dbscan", label: "DBSCAN (eps=1.8 + outliers)" },
+      { value: "ward", label: "Ward hierarchical (k=3)" },
+      { value: "kmeans", label: "K-Means (k=3)" },
+      { value: "province", label: "Province" },
+      { value: "gaps", label: "Missing specialty gaps" }
+    ];
+  }
+  return [
+    { value: "cluster", label: "Ward 16 clinical groups" },
+    { value: "hdbscan", label: "HDBSCAN (19 + noise)" },
+    { value: "dbscan", label: "DBSCAN (23 + noise)" },
+    { value: "kmeans", label: "K-Means (k=16)" },
+    { value: "louvain", label: "Louvain graph community" },
+    { value: "symptoms", label: "Symptom count (heat)" },
+    { value: "category", label: "MedlinePlus category" }
+  ];
+}
+
+function normalizeTriplets(rawList, key) {
+  if (!rawList.length) return;
+  let mx = 0, my = 0, mz = 0, cnt = 0;
+  for (const p of rawList) {
+    const c = p.rawCoords[key];
+    if (c) { mx += c[0]; my += c[1]; mz += c[2]; cnt++; }
+  }
+  if (!cnt) return;
+  mx /= cnt; my /= cnt; mz /= cnt;
+  let span = 0.0001;
+  for (const p of rawList) {
+    const c = p.rawCoords[key];
+    if (c) span = Math.max(span, Math.abs(c[0] - mx), Math.abs(c[1] - my), Math.abs(c[2] - mz));
+  }
+  const inv = 1 / span;
+  for (const p of rawList) {
+    const c = p.rawCoords[key] || [0, 0, 0];
+    p.normCoords[key] = [(c[0] - mx) * inv, (c[1] - my) * inv, (c[2] - mz) * inv];
+  }
+}
+
+function read3D(row, prefix, fallback) {
+  const a = Number(row[`${prefix}_1`]);
+  const b = Number(row[`${prefix}_2`]);
+  const c = Number(row[`${prefix}_3`]);
+  if (isFinite(a) && isFinite(b) && isFinite(c)) return [a, b, c];
+  return fallback;
+}
+
+function buildTsneDataset(mode) {
+  const raw = [];
+  if (mode === "cities") {
+    const censusByCity = new Map((data.census || []).map(c => [norm(c.city), c]));
+    const khi = censusByCity.get("karachi");
+    if (khi && Number(khi.population_2023) < 19000000) {
+      censusByCity.set("karachi", { ...khi, population_2023: "20382881", pbs_district: "Karachi Division (7-district sum)" });
+    }
+    const maxDocs = Math.max(...(data.cities || []).map(c => number(c, "total_listed_doctors")), 1);
+    const maxGaps = Math.max(...(data.cities || []).map(c => number(c, "missing_common_specialties")), 1);
+    for (const c of (data.cities || [])) {
+      const ts = read3D(c, "tsne_3d", null);
+      if (!ts) continue;
+      const um = read3D(c, "umap_3d", ts);
+      const pc = read3D(c, "pca_3d", ts);
+      const fac = getPublicFacility(c.city);
+      const ctx = censusByCity.get(norm(c.city_display)) || censusByCity.get(norm(c.city)) || {};
+      const docs = number(c, "total_listed_doctors");
+      const gaps = number(c, "missing_common_specialties");
+      const hub = isHub(c);
+      raw.push({
+        id: c.city,
+        label: c.city_display,
+        searchKey: norm(c.city_display),
+        rawCoords: { tsne: ts, umap: um, pca: pc },
+        normCoords: {},
+        rx: ts[0], ry: ts[1], rz: ts[2],
+        tier: hub ? "Major Hub (Tier 1)" : "Regional City (Tier 2)",
+        isHub: hub,
+        province: c.province || "Other",
+        wardId: Number(c.ward_cluster ?? 0),
+        kmeansId: Number(c.kmeans_cluster ?? 0),
+        dbscanId: Number(c.dbscan_cluster ?? -1),
+        hdbscanId: Number(c.hdbscan_cluster ?? -1),
+        hdbscanProb: Number(c.hdbscan_prob ?? 0),
+        docs,
+        specialties: number(c, "specialties_covered"),
+        gaps,
+        medianFee: number(c, "median_fee_pkr"),
+        avgFee: number(c, "avg_fee_pkr"),
+        docsPerSpec: number(c, "doctors_per_specialty"),
+        pop: Number(ctx.population_2023 || 0),
+        osmFacilities: fac.osmFacilities,
+        osmHospitals: fac.osmHospitals,
+        baseRadius: 5.2 + Math.sqrt(docs / maxDocs) * 10.5,
+        gapNorm: gaps / maxGaps,
+        rawRow: c
+      });
+    }
+  } else {
+    const maxSym = Math.max(...(data.diseases || []).map(d => number(d, "symptom_count")), 1);
+    for (let i = 0; i < (data.diseases || []).length; i++) {
+      const d = data.diseases[i];
+      const ts = read3D(d, "tsne_3d", null);
+      if (!ts) continue;
+      const um = read3D(d, "umap_3d", ts);
+      const pc = read3D(d, "pca_3d", ts);
+      const symCount = number(d, "symptom_count");
+      raw.push({
+        id: `d_${i}`,
+        label: d.disease,
+        searchKey: norm(d.disease),
+        rawCoords: { tsne: ts, umap: um, pca: pc },
+        normCoords: {},
+        rx: ts[0], ry: ts[1], rz: ts[2],
+        clusterId: Number(d.hier_cluster || 0),
+        clusterName: d.cluster_name || `Cluster ${d.hier_cluster}`,
+        kmeansId: Number(d.kmeans_cluster || 0),
+        louvainId: Number(d.louvain_community || 0),
+        dbscanId: Number(d.dbscan_cluster ?? -1),
+        hdbscanId: Number(d.hdbscan_cluster ?? -1),
+        hdbscanProb: Number(d.hdbscan_prob ?? 0),
+        category: d.medlineplus_category || "Unmapped / Other",
+        sources: d.sources || "",
+        symCount,
+        symptoms: String(d.top_symptoms_list || "").split(",").map(s => s.trim()).filter(Boolean),
+        baseRadius: 2.8 + Math.min(3.4, Math.sqrt(symCount) * 0.82),
+        symNorm: Math.min(1, (symCount - 2) / Math.max(1, Math.min(14, maxSym) - 2)),
+        rawRow: d
+      });
+    }
+  }
+
+  for (const k of ["tsne", "umap", "pca"]) normalizeTriplets(raw, k);
+  const pKey = tsneState.proj;
+  for (const p of raw) {
+    const nc = p.normCoords[pKey] || [0, 0, 0];
+    const rc = p.rawCoords[pKey] || [0, 0, 0];
+    p.x = p.tx = nc[0];
+    p.y = p.ty = nc[1];
+    p.z = p.tz = nc[2];
+    p.rx = rc[0]; p.ry = rc[1]; p.rz = rc[2];
+  }
+  return raw;
+}
+
+function setTsneProjection(proj) {
+  tsneState.proj = proj;
+  $$("[data-tsne-proj]").forEach(b => {
+    const on = b.dataset.tsneProj === proj;
+    b.classList.toggle("active", on);
+    b.setAttribute("aria-selected", on ? "true" : "false");
+  });
+  for (const p of tsneState.points) {
+    const nc = p.normCoords[proj] || [0, 0, 0];
+    const rc = p.rawCoords[proj] || [0, 0, 0];
+    p.tx = nc[0]; p.ty = nc[1]; p.tz = nc[2];
+    if (!motionOn()) { p.x = p.tx; p.y = p.ty; p.z = p.tz; }
+    p.rx = rc[0]; p.ry = rc[1]; p.rz = rc[2];
+  }
+  const sel = tsneState.points.find(p => p.id === tsneState.selectedId) || null;
+  tsneState.neighbors = sel ? computeNearestNeighbors(sel, 5) : [];
+  updateTsneMetaBadge();
+  paintTsneInspector(sel);
+  requestTsneDraw();
+}
+
+function applyTsneColors() {
+  const mode = tsneState.mode;
+  const colorBy = tsneState.colorBy;
+  const pts = tsneState.points;
+
+  if (mode === "cities") {
+    for (const p of pts) {
+      p.isNoise = false;
+      if (colorBy === "province") {
+        p.groupKey = p.province;
+        p.groupLabel = p.province;
+        p.color = PROVINCE_COLORS[p.province] || "#94A3B8";
+      } else if (colorBy === "gaps") {
+        p.groupKey = p.gaps === 0 ? "0 gaps" : (p.gaps <= 5 ? "1–5 gaps" : (p.gaps <= 12 ? "6–12 gaps" : "13+ gaps"));
+        p.groupLabel = p.groupKey;
+        p.color = heatColor(p.gapNorm);
+      } else if (colorBy === "dbscan" || colorBy === "hdbscan") {
+        const cid = colorBy === "dbscan" ? p.dbscanId : p.hdbscanId;
+        if (cid === -1) {
+          p.isNoise = true;
+          p.groupKey = "Outlier / Noise (-1)";
+          p.groupLabel = "Outlier / Noise (-1)";
+          p.color = "#F43F5E";
+        } else {
+          p.groupKey = cid === 0 ? "Mid-Tier Hub Core" : `Dense Regional Core #${cid}`;
+          p.groupLabel = p.groupKey;
+          p.color = cid === 0 ? "#38BDF8" : "#34D399";
+        }
+      } else if (colorBy === "ward" || colorBy === "kmeans") {
+        const cid = colorBy === "ward" ? p.wardId : p.kmeansId;
+        p.groupKey = `${colorBy === "ward" ? "Ward" : "K-Means"} Cluster #${cid + 1}`;
+        p.groupLabel = p.groupKey;
+        p.color = TSNE_PALETTE[cid % TSNE_PALETTE.length];
+      } else {
+        p.groupKey = p.tier;
+        p.groupLabel = p.tier;
+        p.color = p.isHub ? "#38BDF8" : "#FFB830";
+      }
+    }
+  } else {
+    // Build stable top MedlinePlus categories or Louvain communities
+    const catCounts = new Map();
+    if (colorBy === "category") {
+      for (const p of pts) {
+        if (p.category !== "Unmapped / Other") {
+          catCounts.set(p.category, (catCounts.get(p.category) || 0) + 1);
+        }
+      }
+    }
+    const topCats = [...catCounts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 11).map(x => x[0]);
+    const catIdx = new Map(topCats.map((c, i) => [c, i]));
+
+    const louvCounts = new Map();
+    if (colorBy === "louvain") {
+      for (const p of pts) louvCounts.set(p.louvainId, (louvCounts.get(p.louvainId) || 0) + 1);
+    }
+    const topLouv = [...louvCounts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 12).map(x => x[0]);
+    const louvIdx = new Map(topLouv.map((c, i) => [c, i]));
+
+    for (const p of pts) {
+      p.isNoise = false;
+      if (colorBy === "hdbscan" || colorBy === "dbscan") {
+        const cid = colorBy === "hdbscan" ? p.hdbscanId : p.dbscanId;
+        if (cid === -1) {
+          p.isNoise = true;
+          p.groupKey = "Noise / Outlier (-1)";
+          p.groupLabel = "Noise / Outlier (-1)";
+          p.color = "#64748B";
+        } else {
+          p.groupKey = `${colorBy === "hdbscan" ? "HDB" : "DB"} #${cid + 1}`;
+          p.groupLabel = `${colorBy.toUpperCase()} Cluster #${cid + 1}`;
+          p.color = TSNE_PALETTE[cid % TSNE_PALETTE.length];
+        }
+      } else if (colorBy === "symptoms") {
+        p.groupKey = p.symCount <= 3 ? "2–3 symptoms" : (p.symCount <= 6 ? "4–6 symptoms" : (p.symCount <= 10 ? "7–10 symptoms" : "11+ symptoms"));
+        p.groupLabel = p.groupKey;
+        p.color = heatColor(p.symNorm);
+      } else if (colorBy === "kmeans") {
+        p.groupKey = `K-${p.kmeansId + 1}`;
+        p.groupLabel = `K-Means #${p.kmeansId + 1}`;
+        p.color = TSNE_PALETTE[p.kmeansId % TSNE_PALETTE.length];
+      } else if (colorBy === "louvain") {
+        if (louvIdx.has(p.louvainId)) {
+          p.groupKey = `Comm #${p.louvainId}`;
+          p.groupLabel = `Louvain #${p.louvainId}`;
+          p.color = TSNE_PALETTE[louvIdx.get(p.louvainId) % TSNE_PALETTE.length];
+        } else {
+          p.groupKey = "Small communities";
+          p.groupLabel = "Small communities";
+          p.color = "#64748B";
+        }
+      } else if (colorBy === "category") {
+        if (catIdx.has(p.category)) {
+          p.groupKey = p.category;
+          p.groupLabel = p.category;
+          p.color = TSNE_PALETTE[catIdx.get(p.category) % TSNE_PALETTE.length];
+        } else {
+          p.groupKey = "Other / Unmapped";
+          p.groupLabel = "Other / Unmapped";
+          p.color = "#64748B";
+        }
+      } else {
+        p.groupKey = p.clusterName;
+        p.groupLabel = p.clusterName;
+        p.color = TSNE_PALETTE[(Math.max(1, p.clusterId) - 1) % TSNE_PALETTE.length];
+      }
+    }
+  }
+}
+
+function paintTsneLegend() {
+  const counts = new Map();
+  const colors = new Map();
+  for (const p of tsneState.points) {
+    counts.set(p.groupKey, (counts.get(p.groupKey) || 0) + 1);
+    if (!colors.has(p.groupKey)) colors.set(p.groupKey, p.color);
+  }
+  const entries = [...counts.entries()].sort((a, b) => b[1] - a[1]);
+  const iso = tsneState.isolatedGroup;
+  const clearBtn = $("#tsneClearGroup");
+  const filterBadge = $("#tsneActiveFilter");
+
+  if (clearBtn) clearBtn.classList.toggle("hidden", !iso);
+  if (filterBadge) {
+    if (iso) {
+      filterBadge.textContent = `Filtered: ${iso} ×`;
+      filterBadge.classList.remove("hidden");
+    } else {
+      filterBadge.classList.add("hidden");
+    }
+  }
+
+  const host = $("#tsneLegend");
+  if (!host) return;
+  host.innerHTML = entries.map(([key, n]) => {
+    const active = iso === key ? "active" : "";
+    const dim = iso && iso !== key ? "dimmed" : "";
+    return `<button class="tsne-legend-pill ${active} ${dim}" data-group="${esc(key)}">` +
+      `<span class="tsne-swatch" style="background:${colors.get(key)}"></span>` +
+      `<span>${esc(key)}</span><span class="tsne-legend-count">${n}</span></button>`;
+  }).join("");
+
+  $$(".tsne-legend-pill", host).forEach(btn => {
+    btn.onclick = () => {
+      const g = btn.dataset.group;
+      tsneState.isolatedGroup = tsneState.isolatedGroup === g ? null : g;
+      paintTsneLegend();
+      requestTsneDraw();
+    };
+  });
+}
+
+function computeNearestNeighbors(target, k = 5) {
+  if (!target) return [];
+  const scored = [];
+  for (const p of tsneState.points) {
+    if (p.id === target.id) continue;
+    const d = Math.hypot(p.rx - target.rx, p.ry - target.ry, p.rz - target.rz);
+    scored.push({ point: p, dist: d });
+  }
+  scored.sort((a, b) => a.dist - b.dist);
+  return scored.slice(0, k);
+}
+
+function selectTsnePoint(pointId, focusCamera = false) {
+  const pt = tsneState.points.find(p => p.id === pointId) || null;
+  tsneState.selectedId = pt ? pt.id : null;
+  tsneState.neighbors = pt ? computeNearestNeighbors(pt, 5) : [];
+
+  if (pt && focusCamera) {
+    // Gently aim camera so the selected point rotates toward the front hemisphere
+    const yaw = Math.atan2(-pt.x, Math.max(0.05, Math.hypot(pt.x, pt.z)));
+    tsneState.targetRotY = yaw + 0.32;
+    tsneState.targetRotX = Math.max(-0.85, Math.min(0.85, pt.y * 0.55 + 0.2));
+  }
+  paintTsneInspector(pt);
+  requestTsneDraw();
+}
+
+function paintTsneQuickPicks() {
+  const host = $("#tsneQuickChips");
+  if (!host) return;
+  const picks = tsneState.mode === "cities"
+    ? ["Karachi", "Lahore", "Islamabad", "Quetta", "Rahim Yar Khan", "Muzaffargarh"]
+    : ["asthma", "major depressive disorder", "dengue fever", "heart failure", "acute pancreatitis", "migraine"];
+  const found = picks
+    .map(name => tsneState.points.find(p => p.searchKey === norm(name)) || tsneState.points.find(p => p.searchKey.includes(norm(name))))
+    .filter(Boolean);
+
+  host.innerHTML = found.map(p =>
+    `<button class="sym-pill ${p.id === tsneState.selectedId ? "active" : ""}" data-pick="${esc(p.id)}">${esc(p.label)}</button>`
+  ).join("");
+  $$(".sym-pill", host).forEach(b => {
+    b.onclick = () => {
+      selectTsnePoint(b.dataset.pick, true);
+      paintTsneQuickPicks();
+    };
+  });
+}
+
+function paintTsneInspector(pt) {
+  const detail = $("#tsneDetailCard");
+  const nbrHost = $("#tsneNeighborsList");
+  const featHost = $("#tsneFeatureSummary");
+  if (!detail || !nbrHost || !featHost) return;
+
+  paintTsneQuickPicks();
+
+  const axLabels = PROJ_LABELS[tsneState.proj]?.axes || ["t-SNE 1", "t-SNE 2", "t-SNE 3"];
+  const fmtDensity = p => {
+    const dbTxt = p.dbscanId === -1 ? "Outlier (-1)" : `#${p.dbscanId + 1}`;
+    const hdbTxt = p.hdbscanId === -1 ? "Outlier (-1)" : `#${p.hdbscanId + 1} (${Math.round(p.hdbscanProb * 100)}%)`;
+    return `DBSCAN ${dbTxt} · HDBSCAN ${hdbTxt}`;
+  };
+
+  if (!pt) {
+    detail.innerHTML = `<div class="micro-note" style="margin:0">Click any point in the 3D manifold to inspect its coordinates, density cluster, and nearest neighbors.</div>`;
+    nbrHost.innerHTML = `<div class="micro-note" style="margin:0">No point selected yet.</div>`;
+  } else if (tsneState.mode === "cities") {
+    const popTxt = pt.pop ? `${(pt.pop / 1e6).toFixed(2)}M` : "—";
+    detail.innerHTML =
+      `<div class="tsne-detail-head"><div class="tsne-detail-title">${esc(pt.label)}</div>` +
+      `<span class="tsne-detail-badge"><i class="tsne-swatch" style="background:${pt.color}"></i>${esc(pt.province)}</span></div>` +
+      `<div class="tsne-coord-strip">` +
+        `<div class="tsne-coord-box"><span>${axLabels[0]}</span><b>${pt.rx.toFixed(2)}</b></div>` +
+        `<div class="tsne-coord-box"><span>${axLabels[1]}</span><b>${pt.ry.toFixed(2)}</b></div>` +
+        `<div class="tsne-coord-box"><span>${axLabels[2]}</span><b>${pt.rz.toFixed(2)}</b></div>` +
+      `</div>` +
+      `<div class="tsne-stat-grid">` +
+        `<div class="tsne-stat-item"><span>Listed doctors</span><b>${fmt(pt.docs)}</b></div>` +
+        `<div class="tsne-stat-item"><span>Specialties</span><b>${fmt(pt.specialties)} (${fmt(pt.gaps)} ${pt.gaps === 1 ? "gap" : "gaps"})</b></div>` +
+        `<div class="tsne-stat-item"><span>Density clusters</span><b style="font-size:10.5px">${fmtDensity(pt)}</b></div>` +
+        `<div class="tsne-stat-item"><span>2023 Pop / OSM</span><b>${popTxt} · ${fmt(pt.osmFacilities)} fac.</b></div>` +
+      `</div>` +
+      `<button class="primary-button" id="tsneCityFinderBtn" style="width:100%;height:34px">Find specialists in ${esc(pt.label)} →</button>`;
+
+    const btn = $("#tsneCityFinderBtn");
+    if (btn) {
+      btn.onclick = () => {
+        $("#doctorCity").value = pt.id;
+        $("#doctorSpecialty").value = "All";
+        setView("finder");
+        paintDoctors();
+      };
+    }
+
+    nbrHost.innerHTML = tsneState.neighbors.map(({ point: n, dist }) =>
+      `<button class="tsne-nbr-btn" data-nbr="${esc(n.id)}">` +
+        `<div class="tsne-nbr-left"><span class="tsne-swatch" style="background:${n.color}"></span>` +
+        `<div style="min-width:0"><div class="tsne-nbr-name">${esc(n.label)}</div>` +
+        `<span class="tsne-nbr-sub">${esc(n.province)} · ${fmt(n.docs)} docs · ${fmt(n.gaps)} ${n.gaps === 1 ? "gap" : "gaps"}</span></div></div>` +
+        `<span class="tsne-nbr-dist">d=${dist.toFixed(2)}</span></button>`
+    ).join("");
+  } else {
+    detail.innerHTML =
+      `<div class="tsne-detail-head"><div class="tsne-detail-title">${esc(pt.label)}</div>` +
+      `<span class="tsne-detail-badge"><i class="tsne-swatch" style="background:${pt.color}"></i>${esc(pt.clusterName)}</span></div>` +
+      `<div class="tsne-coord-strip">` +
+        `<div class="tsne-coord-box"><span>${axLabels[0]}</span><b>${pt.rx.toFixed(2)}</b></div>` +
+        `<div class="tsne-coord-box"><span>${axLabels[1]}</span><b>${pt.ry.toFixed(2)}</b></div>` +
+        `<div class="tsne-coord-box"><span>${axLabels[2]}</span><b>${pt.rz.toFixed(2)}</b></div>` +
+      `</div>` +
+      `<div class="tsne-stat-grid">` +
+        `<div class="tsne-stat-item"><span>Tracked symptoms</span><b>${fmt(pt.symCount)} symptoms</b></div>` +
+        `<div class="tsne-stat-item"><span>Density clusters</span><b style="font-size:10.5px">${fmtDensity(pt)}</b></div>` +
+      `</div>` +
+      `<div class="tsne-symptom-tags">${pt.symptoms.slice(0, 8).map(s => `<span class="tsne-symptom-tag">${esc(s)}</span>`).join("")}</div>`;
+
+    nbrHost.innerHTML = tsneState.neighbors.map(({ point: n, dist }) =>
+      `<button class="tsne-nbr-btn" data-nbr="${esc(n.id)}">` +
+        `<div class="tsne-nbr-left"><span class="tsne-swatch" style="background:${n.color}"></span>` +
+        `<div style="min-width:0"><div class="tsne-nbr-name">${esc(n.label)}</div>` +
+        `<span class="tsne-nbr-sub">${esc(n.clusterName)} · ${fmt(n.symCount)} symptoms</span></div></div>` +
+        `<span class="tsne-nbr-dist">d=${dist.toFixed(2)}</span></button>`
+    ).join("");
+  }
+
+  $$(".tsne-nbr-btn", nbrHost).forEach(b => {
+    b.onclick = () => selectTsnePoint(b.dataset.nbr, true);
+  });
+
+  // Feature pipeline metadata (projection-aware!)
+  const mInfo = data.dm_summary?.manifolds?.[tsneState.mode]?.[tsneState.proj];
+  const meta = data.tsne_meta?.[tsneState.mode];
+  if (tsneState.mode === "cities") {
+    const feats = meta?.features || [
+      "Log Listed Doctors", "Specialties Covered", "Missing Gaps", "Median Fee",
+      "Avg Fee", "Doctors / Specialty", "Log 2023 Pop", "Log OSM Facilities",
+      "Log OSM Hospitals", "Doctors / 100k", "Facilities / 100k"
+    ];
+    featHost.innerHTML =
+      `<strong>${esc(mInfo?.pipeline || "11 standardized healthcare features → 3D manifold")}</strong>` +
+      `${esc(mInfo?.strength || "")}` +
+      `<div class="tsne-feature-pills">${feats.slice(0, 8).map(f => `<span class="tsne-feature-pill">${esc(f)}</span>`).join("")}<span class="tsne-feature-pill">+3 more</span></div>`;
+  } else {
+    featHost.innerHTML =
+      `<strong>${esc(mInfo?.pipeline || "193 binary symptom features → 3D manifold")}</strong>` +
+      `${esc(mInfo?.strength || "")}` +
+      `<div class="tsne-feature-pills">` +
+        `<span class="tsne-feature-pill">193 binary symptoms</span>` +
+        `<span class="tsne-feature-pill">L2 normalized</span>` +
+        `<span class="tsne-feature-pill">${esc(PROJ_LABELS[tsneState.proj]?.title || "3D t-SNE")}</span>` +
+        `<span class="tsne-feature-pill">DBSCAN &amp; HDBSCAN</span>` +
+      `</div>`;
+  }
+}
+
+function updateTsneMetaBadge() {
+  const el = $("#tsneMetaBadge");
+  if (!el) return;
+  const mInfo = data.dm_summary?.manifolds?.[tsneState.mode]?.[tsneState.proj];
+  const pTitle = PROJ_LABELS[tsneState.proj]?.title || "3D t-SNE";
+  if (tsneState.mode === "cities") {
+    const extra = tsneState.proj === "pca"
+      ? `${mInfo?.variance_3d_pct ?? 87.9}% variance · Tier sil ${mInfo?.sil_tier ?? "0.59"}`
+      : (tsneState.proj === "umap"
+          ? `n_neighbors=8 · Tier sil ${mInfo?.sil_tier ?? "0.46"}`
+          : `Perplexity 6 · KL ${mInfo?.kl_divergence ?? "0.30"} · Tier sil ${mInfo?.sil_tier ?? "0.31"}`);
+    el.textContent = `38 cities · 11 features → ${pTitle} (${extra})`;
+  } else {
+    const extra = tsneState.proj === "pca"
+      ? `3D var ${mInfo?.variance_3d_pct ?? 15.1}% (linear baseline)`
+      : (tsneState.proj === "umap"
+          ? `Cosine UMAP · HDBSCAN 3D sil ${mInfo?.sil_hdbscan ?? "0.38"}`
+          : `PCA(30) → t-SNE · KL ${mInfo?.kl_divergence ?? "0.91"}`);
+    el.textContent = `${fmt(tsneState.points.length)} conditions · 193 symptoms → ${pTitle} (${extra})`;
+  }
+}
+
+function populateTsneSearchList() {
+  const dl = $("#tsneSuggestions");
+  if (!dl) return;
+  const sorted = [...tsneState.points].sort((a, b) => a.label.localeCompare(b.label));
+  dl.innerHTML = sorted.map(p => `<option value="${esc(p.label)}"></option>`).join("");
+  const inp = $("#tsneSearch");
+  if (inp) {
+    inp.value = "";
+    inp.placeholder = tsneState.mode === "cities" ? "Find city (e.g. Quetta)…" : "Find condition (e.g. asthma)…";
+  }
+}
+
+function setTsneMode(mode) {
+  tsneState.mode = mode;
+  tsneState.isolatedGroup = null;
+  tsneState.hoveredId = null;
+
+  $$("[data-tsne-mode]").forEach(b => {
+    const on = b.dataset.tsneMode === mode;
+    b.classList.toggle("active", on);
+    b.setAttribute("aria-selected", on ? "true" : "false");
+  });
+
+  const opts = getTsneColorOptions(mode);
+  const sel = $("#tsneColorBy");
+  if (sel) {
+    sel.innerHTML = opts.map(o => `<option value="${o.value}">${esc(o.label)}</option>`).join("");
+    tsneState.colorBy = opts[0].value;
+    sel.value = tsneState.colorBy;
+  }
+
+  tsneState.points = buildTsneDataset(mode);
+  applyTsneColors();
+  updateTsneMetaBadge();
+  populateTsneSearchList();
+  paintTsneLegend();
+
+  // Pick a compelling default focal point
+  const defaultTarget = mode === "cities"
+    ? (tsneState.points.find(p => p.id === "lahore") || tsneState.points[0])
+    : (tsneState.points.find(p => p.searchKey === "asthma") || tsneState.points[0]);
+  selectTsnePoint(defaultTarget?.id || null, false);
+  requestTsneDraw();
+}
+
+function refreshTsneForRegion() {
+  if (!tsneState.initialized) return;
+  if (tsneState.mode === "cities") {
+    tsneState.isolatedGroup = (activeRegion !== "All" && tsneState.colorBy === "province") ? activeRegion : null;
+    paintTsneLegend();
+  }
+  requestTsneDraw();
+}
+
+function project3D(x, y, z, w, h, rotY, rotX, zoom) {
+  const cy = Math.cos(rotY), sy = Math.sin(rotY);
+  const cx = Math.cos(rotX), sx = Math.sin(rotX);
+  // Yaw around Y
+  const x1 = x * cy - z * sy;
+  const z1 = x * sy + z * cy;
+  // Pitch around X
+  const y2 = y * cx - z1 * sx;
+  const z2 = y * sx + z1 * cx;
+
+  const camDist = 3.55 / zoom;
+  const denom = Math.max(0.45, camDist - z2);
+  const focal = Math.min(w, h) * 0.92;
+  const scale = focal / denom;
+  return {
+    sx: w * 0.5 + x1 * scale,
+    sy: h * 0.5 - y2 * scale,
+    depth: z2,
+    scale
+  };
+}
+
+function drawTsneFrame() {
+  const canvas = $("#tsneCanvas");
+  if (!canvas) return;
+  const rect = canvas.getBoundingClientRect();
+  if (rect.width < 20 || rect.height < 20) return;
+
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const cw = Math.round(rect.width * dpr);
+  const ch = Math.round(rect.height * dpr);
+  if (canvas.width !== cw || canvas.height !== ch) {
+    canvas.width = cw;
+    canvas.height = ch;
+  }
+  const ctx = canvas.getContext("2d");
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const w = rect.width;
+  const h = rect.height;
+  ctx.clearRect(0, 0, w, h);
+
+  const { rotY, rotX, zoom, points, isolatedGroup, selectedId, hoveredId, mode } = tsneState;
+
+  // 1. Subtle 3D bounding wireframe cube [-1.06, 1.06]
+  const B = 1.06;
+  const corners = [
+    [-B,-B,-B], [B,-B,-B], [B,B,-B], [-B,B,-B],
+    [-B,-B,B],  [B,-B,B],  [B,B,B],  [-B,B,B]
+  ].map(([x, y, z]) => project3D(x, y, z, w, h, rotY, rotX, zoom));
+  const cubeEdges = [
+    [0,1],[1,2],[2,3],[3,0],
+    [4,5],[5,6],[6,7],[7,4],
+    [0,4],[1,5],[2,6],[3,7]
+  ];
+  ctx.lineWidth = 1;
+  for (const [a, b] of cubeEdges) {
+    const p1 = corners[a], p2 = corners[b];
+    const avgDepth = (p1.depth + p2.depth) * 0.5;
+    const alpha = 0.08 + Math.max(0, (avgDepth + 1.4) / 2.8) * 0.14;
+    ctx.strokeStyle = `rgba(125,211,252,${alpha.toFixed(3)})`;
+    ctx.beginPath();
+    ctx.moveTo(p1.sx, p1.sy);
+    ctx.lineTo(p2.sx, p2.sy);
+    ctx.stroke();
+  }
+
+  // 2. Orthogonal 3D axes through origin (dynamically labeled for t-SNE / UMAP / PCA)
+  const origin = project3D(0, 0, 0, w, h, rotY, rotX, zoom);
+  const axNames = PROJ_LABELS[tsneState.proj]?.axes || ["t-SNE 1", "t-SNE 2", "t-SNE 3"];
+  const axes = [
+    { vec: [1.18, 0, 0], label: axNames[0], color: "rgba(56,189,248,0.68)" },
+    { vec: [0, 1.18, 0], label: axNames[1], color: "rgba(52,211,153,0.68)" },
+    { vec: [0, 0, 1.18], label: axNames[2], color: "rgba(251,191,36,0.68)" }
+  ];
+  ctx.font = "600 10px 'Google Sans Flex', system-ui, sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  for (const ax of axes) {
+    const neg = project3D(-ax.vec[0] * 0.85, -ax.vec[1] * 0.85, -ax.vec[2] * 0.85, w, h, rotY, rotX, zoom);
+    const pos = project3D(ax.vec[0], ax.vec[1], ax.vec[2], w, h, rotY, rotX, zoom);
+    ctx.strokeStyle = ax.color;
+    ctx.lineWidth = 1.25;
+    ctx.beginPath();
+    ctx.moveTo(neg.sx, neg.sy);
+    ctx.lineTo(pos.sx, pos.sy);
+    ctx.stroke();
+    ctx.fillStyle = ax.color;
+    ctx.fillText(ax.label, pos.sx, pos.sy - 8);
+  }
+  // Subtle origin crosshair dot
+  ctx.fillStyle = "rgba(226,232,240,0.45)";
+  ctx.beginPath();
+  ctx.arc(origin.sx, origin.sy, 2, 0, Math.PI * 2);
+  ctx.fill();
+
+  // 3. Project all points
+  const nbrSet = new Set(tsneState.neighbors.map(n => n.point.id));
+  const projected = new Array(points.length);
+  const projById = new Map();
+  const regionActive = mode === "cities" && activeRegion !== "All";
+
+  for (let i = 0; i < points.length; i++) {
+    const p = points[i];
+    const pr = project3D(p.x, p.y, p.z, w, h, rotY, rotX, zoom);
+    const depthNorm = Math.max(0, Math.min(1, (pr.depth + 1.35) / 2.7));
+    const r = p.baseRadius * (0.68 + depthNorm * 0.62) * Math.min(1.35, Math.sqrt(zoom));
+    const matchesGroup = !isolatedGroup || p.groupKey === isolatedGroup;
+    const matchesRegion = !regionActive || p.province === activeRegion;
+    const item = { p, sx: pr.sx, sy: pr.sy, depth: pr.depth, depthNorm, r, active: matchesGroup && matchesRegion };
+    projected[i] = item;
+    projById.set(p.id, item);
+  }
+
+  // Painter's algorithm: far -> near
+  projected.sort((a, b) => a.depth - b.depth);
+  tsneState.projected = projected;
+
+  // 4. Draw 3D k-NN neighbor links for selected point
+  const selProj = selectedId ? projById.get(selectedId) : null;
+  if (selProj && tsneState.neighbors.length) {
+    ctx.save();
+    for (const { point: n } of tsneState.neighbors) {
+      const np = projById.get(n.id);
+      if (!np) continue;
+      // Outer glow
+      ctx.strokeStyle = "rgba(56,189,248,0.22)";
+      ctx.lineWidth = 4.5;
+      ctx.beginPath();
+      ctx.moveTo(selProj.sx, selProj.sy);
+      ctx.lineTo(np.sx, np.sy);
+      ctx.stroke();
+      // Crisp inner vector
+      ctx.strokeStyle = "rgba(125,211,252,0.88)";
+      ctx.lineWidth = 1.4;
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath();
+      ctx.moveTo(selProj.sx, selProj.sy);
+      ctx.lineTo(np.sx, np.sy);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  // 5. Draw points (back to front)
+  for (let i = 0; i < projected.length; i++) {
+    const item = projected[i];
+    const { p, sx, sy, depthNorm, r, active } = item;
+    const isSel = p.id === selectedId;
+    const isHov = p.id === hoveredId;
+    const isNbr = nbrSet.has(p.id);
+
+    const alpha = (isSel || isHov || isNbr)
+      ? 1
+      : (active ? (0.38 + depthNorm * 0.62) : 0.10);
+
+    // Glow halo for Hubs, Selected, Hovered, or Neighbors
+    if (isSel || isHov || isNbr || (mode === "cities" && p.isHub && active)) {
+      const haloR = r * (isSel ? 2.8 : (isHov ? 2.4 : 2.0));
+      const grad = ctx.createRadialGradient(sx, sy, r * 0.25, sx, sy, haloR);
+      grad.addColorStop(0, isSel ? "rgba(255,255,255,0.72)" : (isNbr ? "rgba(125,211,252,0.55)" : "rgba(56,189,248,0.45)"));
+      grad.addColorStop(1, "rgba(56,189,248,0)");
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(sx, sy, haloR, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    ctx.globalAlpha = alpha;
+    ctx.fillStyle = p.color;
+    ctx.beginPath();
+    ctx.arc(sx, sy, isSel ? r * 1.45 : (isHov ? r * 1.3 : r), 0, Math.PI * 2);
+    ctx.fill();
+
+    // Subtle specular dot for 3D sphere depth
+    if (r >= 3.2 && alpha > 0.35) {
+      ctx.fillStyle = "rgba(255,255,255,0.48)";
+      ctx.beginPath();
+      ctx.arc(sx - r * 0.28, sy - r * 0.28, Math.max(0.8, r * 0.26), 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Crisp selection / neighbor rings
+    if (isSel || isHov) {
+      ctx.globalAlpha = 1;
+      ctx.strokeStyle = "#FFFFFF";
+      ctx.lineWidth = isSel ? 2.4 : 1.8;
+      ctx.beginPath();
+      ctx.arc(sx, sy, (isSel ? r * 1.45 : r * 1.3) + 2.5, 0, Math.PI * 2);
+      ctx.stroke();
+    } else if (isNbr) {
+      ctx.globalAlpha = 0.92;
+      ctx.strokeStyle = "#7DD3FC";
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(sx, sy, r + 2, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+  }
+  ctx.globalAlpha = 1;
+
+  // 6. Optional 3D Labels (Cities or Disease Cluster Centroids + Selected Label)
+  if (tsneState.showLabels) {
+    const placed = [];
+    const canPlace = (lx, ly, lw, lh) => {
+      for (const b of placed) {
+        if (Math.abs(lx - b.x) < (lw + b.w) * 0.52 && Math.abs(ly - b.y) < (lh + b.h) * 0.65) return false;
+      }
+      placed.push({ x: lx, y: ly, w: lw, h: lh });
+      return true;
+    };
+
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+
+    if (mode === "cities") {
+      // Label Hubs, Selected, Neighbors, and prominent cities front-to-back
+      const labelQueue = [...projected].reverse().sort((a, b) => {
+        const pa = (a.p.id === selectedId ? 3 : 0) + (nbrSet.has(a.p.id) ? 2 : 0) + (a.p.isHub ? 2 : 0) + a.p.docs / 20000;
+        const pb = (b.p.id === selectedId ? 3 : 0) + (nbrSet.has(b.p.id) ? 2 : 0) + (b.p.isHub ? 2 : 0) + b.p.docs / 20000;
+        return pb - pa;
+      });
+      for (const item of labelQueue) {
+        if (!item.active && item.p.id !== selectedId && !nbrSet.has(item.p.id)) continue;
+        const isBig = item.p.isHub || item.p.id === selectedId;
+        ctx.font = isBig ? "700 11px 'Google Sans Flex', system-ui, sans-serif" : "600 10px 'Google Sans Flex', system-ui, sans-serif";
+        const tw = ctx.measureText(item.p.label).width + 8;
+        const ly = item.sy - item.r - 10;
+        if (!canPlace(item.sx, ly, tw, 15)) continue;
+        ctx.lineWidth = 3.5;
+        ctx.strokeStyle = "rgba(7,13,33,0.9)";
+        ctx.strokeText(item.p.label, item.sx, ly);
+        ctx.fillStyle = item.p.id === selectedId ? "#FFFFFF" : (item.p.isHub ? "#E0F2FE" : "#CBD5E1");
+        ctx.fillText(item.p.label, item.sx, ly);
+      }
+    } else {
+      // Compute 3D centroids per group (when categorical) and draw clean centroid labels
+      if (tsneState.colorBy === "cluster" || tsneState.colorBy === "category") {
+        const acc = new Map();
+        for (const p of points) {
+          if (isolatedGroup && p.groupKey !== isolatedGroup) continue;
+          if (p.groupKey === "Other / Unmapped") continue;
+          let g = acc.get(p.groupKey);
+          if (!g) acc.set(p.groupKey, g = { x: 0, y: 0, z: 0, n: 0, color: p.color });
+          g.x += p.x; g.y += p.y; g.z += p.z; g.n++;
+        }
+        const centroids = [...acc.entries()].map(([name, g]) => {
+          const pr = project3D(g.x / g.n, g.y / g.n, g.z / g.n, w, h, rotY, rotX, zoom);
+          return { name: name.replace(/\s*\(.*?\)/g, ""), ...pr, color: g.color, n: g.n };
+        }).sort((a, b) => b.depth - a.depth);
+
+        ctx.font = "700 10px 'Google Sans Flex', system-ui, sans-serif";
+        for (const c of centroids) {
+          const tw = ctx.measureText(c.name).width + 12;
+          if (!canPlace(c.sx, c.sy, tw, 17)) continue;
+          ctx.fillStyle = "rgba(8,14,34,0.72)";
+          ctx.strokeStyle = c.color;
+          ctx.lineWidth = 1;
+          const rx = c.sx - tw / 2, ry = c.sy - 9;
+          ctx.beginPath();
+          if (ctx.roundRect) ctx.roundRect(rx, ry, tw, 18, 9);
+          else ctx.rect(rx, ry, tw, 18);
+          ctx.fill();
+          ctx.stroke();
+          ctx.fillStyle = "#F8FAFC";
+          ctx.fillText(c.name, c.sx, c.sy);
+        }
+      }
+    }
+  }
+
+  // Always show crisp tag for the currently selected point in Diseases mode
+  if (selProj && mode === "diseases") {
+    ctx.font = "700 11px 'Google Sans Flex', system-ui, sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    const text = selProj.p.label.length > 32 ? selProj.p.label.slice(0, 30) + "…" : selProj.p.label;
+    const tw = ctx.measureText(text).width + 14;
+    const lx = Math.max(tw / 2 + 8, Math.min(w - tw / 2 - 8, selProj.sx));
+    const ly = Math.max(46, selProj.sy - selProj.r - 18);
+    ctx.fillStyle = "rgba(0,122,255,0.92)";
+    ctx.beginPath();
+    if (ctx.roundRect) ctx.roundRect(lx - tw / 2, ly - 10, tw, 20, 10);
+    else ctx.rect(lx - tw / 2, ly - 10, tw, 20);
+    ctx.fill();
+    ctx.fillStyle = "#FFFFFF";
+    ctx.fillText(text, lx, ly);
+  }
+}
+
+function requestTsneDraw() {
+  tsneState.needsDraw = true;
+}
+
+function tickTsne() {
+  tsneState.rafId = requestAnimationFrame(tickTsne);
+  if (document.hidden || !tsneState.inViewport) return;
+
+  let changed = tsneState.needsDraw;
+
+  if (!tsneState.dragging) {
+    // Apply smooth momentum or gentle auto-orbit
+    if (Math.abs(tsneState.velY) > 0.0002 || Math.abs(tsneState.velX) > 0.0002) {
+      tsneState.targetRotY += tsneState.velY;
+      tsneState.targetRotX = Math.max(-1.38, Math.min(1.38, tsneState.targetRotX + tsneState.velX));
+      tsneState.velY *= 0.90;
+      tsneState.velX *= 0.90;
+      changed = true;
+    } else if (tsneState.autoRotate && motionOn() && !tsneState.hoveredId) {
+      tsneState.targetRotY += 0.0028;
+      changed = true;
+    }
+  }
+
+  // Smooth 3D coordinate morphing when switching t-SNE <-> UMAP <-> PCA
+  let morphing = false;
+  for (let i = 0; i < tsneState.points.length; i++) {
+    const p = tsneState.points[i];
+    const mx = p.tx - p.x, my = p.ty - p.y, mz = p.tz - p.z;
+    if (Math.abs(mx) > 0.0008 || Math.abs(my) > 0.0008 || Math.abs(mz) > 0.0008) {
+      p.x += mx * 0.16;
+      p.y += my * 0.16;
+      p.z += mz * 0.16;
+      morphing = true;
+    } else if (p.x !== p.tx || p.y !== p.ty || p.z !== p.tz) {
+      p.x = p.tx; p.y = p.ty; p.z = p.tz;
+      morphing = true;
+    }
+  }
+  if (morphing) changed = true;
+
+  // Smooth camera interpolation
+  const dy = tsneState.targetRotY - tsneState.rotY;
+  const dx = tsneState.targetRotX - tsneState.rotX;
+  const dz = tsneState.targetZoom - tsneState.zoom;
+  if (Math.abs(dy) > 0.0003 || Math.abs(dx) > 0.0003 || Math.abs(dz) > 0.0005) {
+    tsneState.rotY += dy * 0.16;
+    tsneState.rotX += dx * 0.16;
+    tsneState.zoom += dz * 0.18;
+    changed = true;
+  }
+
+  if (changed) {
+    tsneState.needsDraw = false;
+    drawTsneFrame();
+  }
+}
+
+function hitTestTsne(clientX, clientY) {
+  const canvas = $("#tsneCanvas");
+  if (!canvas) return null;
+  const rect = canvas.getBoundingClientRect();
+  const mx = clientX - rect.left;
+  const my = clientY - rect.top;
+  let best = null;
+  let bestDist = 18;
+  // Iterate near -> far so front points win
+  for (let i = tsneState.projected.length - 1; i >= 0; i--) {
+    const item = tsneState.projected[i];
+    if (!item.active && item.p.id !== tsneState.selectedId) continue;
+    const d = Math.hypot(mx - item.sx, my - item.sy);
+    const tol = Math.max(10, item.r + 6);
+    if (d < tol && d < bestDist) {
+      bestDist = d;
+      best = item;
+    }
+  }
+  return best;
+}
+
+function showTsneTooltip(item, clientX, clientY) {
+  const tip = $("#tsneTooltip");
+  const stage = $("#tsneStage");
+  if (!tip || !stage) return;
+  if (!item) {
+    tip.style.display = "none";
+    return;
+  }
+  const p = item.p;
+  const pTitle = PROJ_LABELS[tsneState.proj]?.title || "3D t-SNE";
+  if (tsneState.mode === "cities") {
+    tip.innerHTML =
+      `<strong>${esc(p.label)}</strong>` +
+      `<span class="tt-tag"><i class="tt-dot" style="background:${p.color}"></i>${esc(p.province)} · ${esc(p.groupLabel)}</span>` +
+      `<div class="tt-sub">${fmt(p.docs)} doctors · ${fmt(p.specialties)} specialties · ${fmt(p.gaps)} ${p.gaps === 1 ? "gap" : "gaps"}<br>Median PKR ${fmt(p.medianFee)} · ${fmt(p.osmFacilities)} OSM facilities</div>` +
+      `<div class="tt-coords">${pTitle}: (${p.rx.toFixed(2)}, ${p.ry.toFixed(2)}, ${p.rz.toFixed(2)})</div>`;
+  } else {
+    tip.innerHTML =
+      `<strong style="text-transform:capitalize">${esc(p.label)}</strong>` +
+      `<span class="tt-tag"><i class="tt-dot" style="background:${p.color}"></i>${esc(p.groupLabel)}</span>` +
+      `<div class="tt-sub">${fmt(p.symCount)} symptoms: ${esc(p.symptoms.slice(0, 4).join(", "))}</div>` +
+      `<div class="tt-coords">${pTitle}: (${p.rx.toFixed(2)}, ${p.ry.toFixed(2)}, ${p.rz.toFixed(2)})</div>`;
+  }
+  const rect = stage.getBoundingClientRect();
+  tip.style.display = "block";
+  const left = Math.min(rect.width - 265, Math.max(10, clientX - rect.left + 14));
+  const top = Math.max(46, Math.min(rect.height - 115, clientY - rect.top - 26));
+  tip.style.left = `${left}px`;
+  tip.style.top = `${top}px`;
+}
+
+function jumpToTsneSection() {
+  if (activeView !== "overview") setView("overview");
+  const sec = $("#tsneSection");
+  if (sec) {
+    sec.scrollIntoView({ behavior: motionOn() ? "smooth" : "instant", block: "start" });
+    const panel = $(".tsne-stage-panel");
+    if (panel) {
+      panel.classList.add("pulse-focus");
+      setTimeout(() => panel.classList.remove("pulse-focus"), 1100);
+    }
+  }
+}
+
+function initTsne3D() {
+  const canvas = $("#tsneCanvas");
+  const stage = $("#tsneStage");
+  if (!canvas || !stage || tsneState.initialized) return;
+  tsneState.initialized = true;
+
+  // Navigation jump hooks
+  ["#navTsne", "#jumpToTsneBtn", "#mobileTsne"].forEach(sel => {
+    const el = $(sel);
+    if (el) el.onclick = jumpToTsneSection;
+  });
+
+  // Dataset mode switch
+  $$("[data-tsne-mode]").forEach(btn => {
+    btn.onclick = () => setTsneMode(btn.dataset.tsneMode);
+  });
+
+  // 3D Projection switch (t-SNE / UMAP / PCA)
+  $$("[data-tsne-proj]").forEach(btn => {
+    btn.onclick = () => setTsneProjection(btn.dataset.tsneProj);
+  });
+
+  // Color-by dropdown
+  $("#tsneColorBy")?.addEventListener("change", e => {
+    tsneState.colorBy = e.target.value;
+    tsneState.isolatedGroup = null;
+    applyTsneColors();
+    paintTsneLegend();
+    paintTsneInspector(tsneState.points.find(p => p.id === tsneState.selectedId) || null);
+    requestTsneDraw();
+  });
+
+  // Clear group filter
+  const clearIso = () => {
+    tsneState.isolatedGroup = null;
+    paintTsneLegend();
+    requestTsneDraw();
+  };
+  $("#tsneClearGroup")?.addEventListener("click", clearIso);
+  $("#tsneActiveFilter")?.addEventListener("click", clearIso);
+
+  // Search box (live exact or prefix match)
+  const searchInp = $("#tsneSearch");
+  if (searchInp) {
+    const runSearch = () => {
+      const q = norm(searchInp.value);
+      if (!q) return;
+      const hit = tsneState.points.find(p => p.searchKey === q) || tsneState.points.find(p => p.searchKey.includes(q));
+      if (hit) selectTsnePoint(hit.id, true);
+    };
+    searchInp.addEventListener("change", runSearch);
+    searchInp.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); runSearch(); } });
+  }
+
+  // Camera HUD controls
+  $("#tsneAutoRotate")?.addEventListener("click", e => {
+    tsneState.autoRotate = !tsneState.autoRotate;
+    e.currentTarget.classList.toggle("active", tsneState.autoRotate);
+    requestTsneDraw();
+  });
+  $("#tsneToggleLabels")?.addEventListener("click", e => {
+    tsneState.showLabels = !tsneState.showLabels;
+    e.currentTarget.classList.toggle("active", tsneState.showLabels);
+    requestTsneDraw();
+  });
+  $("#tsneZoomIn")?.addEventListener("click", () => {
+    tsneState.targetZoom = Math.min(3.2, tsneState.targetZoom * 1.24);
+    requestTsneDraw();
+  });
+  $("#tsneZoomOut")?.addEventListener("click", () => {
+    tsneState.targetZoom = Math.max(0.55, tsneState.targetZoom / 1.24);
+    requestTsneDraw();
+  });
+
+  $$("[data-tsne-preset]").forEach(btn => {
+    btn.onclick = () => {
+      const preset = btn.dataset.tsnePreset;
+      tsneState.velX = 0; tsneState.velY = 0;
+      if (preset === "xy") {
+        tsneState.targetRotY = 0; tsneState.targetRotX = 0; tsneState.autoRotate = false;
+      } else if (preset === "xz") {
+        tsneState.targetRotY = 0; tsneState.targetRotX = Math.PI / 2 - 0.02; tsneState.autoRotate = false;
+      } else if (preset === "iso") {
+        tsneState.targetRotY = 0.62; tsneState.targetRotX = 0.36; tsneState.targetZoom = 1.08;
+      } else if (preset === "reset") {
+        tsneState.targetRotY = 0.62; tsneState.targetRotX = 0.36; tsneState.targetZoom = 1.08;
+        tsneState.isolatedGroup = null;
+        tsneState.autoRotate = true;
+        paintTsneLegend();
+      }
+      $("#tsneAutoRotate")?.classList.toggle("active", tsneState.autoRotate);
+      requestTsneDraw();
+    };
+  });
+
+  // Pointer orbit & click picking
+  canvas.addEventListener("pointerdown", e => {
+    tsneState.dragging = true;
+    tsneState.dragMoved = false;
+    tsneState.lastX = e.clientX;
+    tsneState.lastY = e.clientY;
+    tsneState.velX = 0;
+    tsneState.velY = 0;
+    canvas.classList.add("dragging");
+    canvas.setPointerCapture(e.pointerId);
+  });
+
+  canvas.addEventListener("pointermove", e => {
+    if (tsneState.dragging) {
+      const dx = e.clientX - tsneState.lastX;
+      const dy = e.clientY - tsneState.lastY;
+      if (Math.hypot(dx, dy) > 2) tsneState.dragMoved = true;
+      tsneState.lastX = e.clientX;
+      tsneState.lastY = e.clientY;
+      tsneState.targetRotY += dx * 0.0085;
+      tsneState.targetRotX = Math.max(-1.38, Math.min(1.38, tsneState.targetRotX + dy * 0.0085));
+      tsneState.velY = dx * 0.0038;
+      tsneState.velX = dy * 0.0038;
+      showTsneTooltip(null);
+      requestTsneDraw();
+    } else {
+      const hit = hitTestTsne(e.clientX, e.clientY);
+      const nextId = hit ? hit.p.id : null;
+      if (nextId !== tsneState.hoveredId) {
+        tsneState.hoveredId = nextId;
+        canvas.style.cursor = hit ? "pointer" : "grab";
+        requestTsneDraw();
+      }
+      showTsneTooltip(hit, e.clientX, e.clientY);
+    }
+  });
+
+  const endDrag = e => {
+    if (!tsneState.dragging) return;
+    tsneState.dragging = false;
+    canvas.classList.remove("dragging");
+    if (!tsneState.dragMoved) {
+      const hit = hitTestTsne(e.clientX, e.clientY);
+      if (hit) selectTsnePoint(hit.p.id, false);
+    }
+  };
+  canvas.addEventListener("pointerup", endDrag);
+  canvas.addEventListener("pointercancel", () => { tsneState.dragging = false; canvas.classList.remove("dragging"); });
+  canvas.addEventListener("pointerleave", () => {
+    if (!tsneState.dragging) {
+      tsneState.hoveredId = null;
+      showTsneTooltip(null);
+      requestTsneDraw();
+    }
+  });
+
+  // Mouse wheel zoom over 3D viewport
+  canvas.addEventListener("wheel", e => {
+    e.preventDefault();
+    const factor = e.deltaY < 0 ? 1.12 : 1 / 1.12;
+    tsneState.targetZoom = Math.max(0.55, Math.min(3.2, tsneState.targetZoom * factor));
+    requestTsneDraw();
+  }, { passive: false });
+
+  // Pause rendering when scrolled off-screen
+  if ("IntersectionObserver" in window) {
+    new IntersectionObserver(entries => {
+      tsneState.inViewport = entries[0]?.isIntersecting ?? true;
+      if (tsneState.inViewport) requestTsneDraw();
+    }, { threshold: 0.02 }).observe(stage);
+  }
+  window.addEventListener("resize", () => requestTsneDraw());
+
+  setTsneMode("diseases");
+  tickTsne();
+}
+
+/* ============================================================================
+ * SECTION 07: DATA MINING LAB (CLUSTERING BENCHMARK & APRIORI vs. FP-GROWTH)
+ * ============================================================================ */
+let dmClusterMode = "diseases";
+
+function jumpToMiningSection() {
+  if (activeView !== "overview") setView("overview");
+  const sec = $("#miningSection");
+  if (sec) sec.scrollIntoView({ behavior: motionOn() ? "smooth" : "instant", block: "start" });
+}
+
+function paintDmClusterTable() {
+  const tbody = $("#dmClusterBody");
+  const outStrip = $("#dmOutlierStrip");
+  const summary = data?.dm_summary;
+  if (!tbody || !summary) return;
+
+  $$("[data-dm-cluster-mode]").forEach(b => {
+    const on = b.dataset.dmClusterMode === dmClusterMode;
+    b.classList.toggle("active", on);
+    b.setAttribute("aria-selected", on ? "true" : "false");
+  });
+
+  const rows = summary.clustering?.[dmClusterMode] || [];
+  const bestSil = Math.max(...rows.map(r => r.silhouette_manifold ?? -99));
+  const bestDbi = Math.min(...rows.filter(r => r.davies_bouldin != null).map(r => r.davies_bouldin));
+  const bestCh = Math.max(...rows.map(r => r.calinski_harabasz ?? -99));
+
+  tbody.innerHTML = rows.map(r => {
+    const silCls = r.silhouette_manifold === bestSil ? "dm-metric-best" : "";
+    const dbiCls = r.davies_bouldin === bestDbi ? "dm-metric-best" : "";
+    const chCls = r.calinski_harabasz === bestCh ? "dm-metric-best" : "";
+    const noiseHtml = r.noise_count > 0
+      ? `<span class="dm-noise-pill">${fmt(r.noise_count)} (${r.noise_pct}%)</span>`
+      : `<span class="dm-noise-zero">0 (0%)</span>`;
+    return `<tr>` +
+      `<td><span class="dm-algo-name">${esc(r.name)}</span><span class="dm-algo-params">${esc(r.params)}</span></td>` +
+      `<td><span class="dm-paradigm-pill">${esc(r.paradigm)}</span></td>` +
+      `<td class="num"><b>${fmt(r.clusters)}</b></td>` +
+      `<td class="num">${noiseHtml}</td>` +
+      `<td class="num ${silCls}">${r.silhouette_manifold != null ? r.silhouette_manifold.toFixed(3) : "—"}</td>` +
+      `<td class="num ${dbiCls}">${r.davies_bouldin != null ? r.davies_bouldin.toFixed(3) : "—"}</td>` +
+      `<td class="num ${chCls}">${r.calinski_harabasz != null ? fmt(r.calinski_harabasz) : "—"}</td>` +
+      `<td><button class="dm-view-btn" data-view-3d-mode="${esc(dmClusterMode)}" data-view-3d-color="${esc(r.color_key)}" data-view-3d-algo="${esc(r.id)}">View in 3D ↑</button></td>` +
+      `</tr>`;
+  }).join("");
+
+  $$(".dm-view-btn", tbody).forEach(btn => {
+    btn.onclick = () => {
+      const m = btn.dataset.view3dMode;
+      const col = btn.dataset.view3dColor;
+      const algo = btn.dataset.view3dAlgo;
+      if (tsneState.mode !== m) setTsneMode(m);
+      if (algo === "hdbscan" || algo === "dbscan") setTsneProjection("umap");
+      const sel = $("#tsneColorBy");
+      if (sel) {
+        sel.value = col;
+        tsneState.colorBy = col;
+        tsneState.isolatedGroup = null;
+        applyTsneColors();
+        paintTsneLegend();
+        paintTsneInspector(tsneState.points.find(p => p.id === tsneState.selectedId) || null);
+        requestTsneDraw();
+      }
+      jumpToTsneSection();
+    };
+  });
+
+  // Highlight detected DBSCAN/HDBSCAN outliers
+  if (outStrip) {
+    if (dmClusterMode === "cities") {
+      const outs = summary.outliers?.cities || [];
+      outStrip.innerHTML =
+        `<strong>DBSCAN / HDBSCAN Detected City Outliers (${outs.length}):</strong> ` +
+        `<span>Mega-hubs &amp; unique profiles separated from Pakistan's dense regional cluster —</span> ` +
+        outs.map(o => `<button class="dm-outlier-chip" data-out-city="${esc(o.city)}">${esc(o.city_display)} (${fmt(o.doctors)} docs)</button>`).join("");
+      $$(".dm-outlier-chip", outStrip).forEach(b => {
+        b.onclick = () => {
+          if (tsneState.mode !== "cities") setTsneMode("cities");
+          setTsneProjection("umap");
+          tsneState.colorBy = "dbscan";
+          if ($("#tsneColorBy")) $("#tsneColorBy").value = "dbscan";
+          applyTsneColors(); paintTsneLegend();
+          selectTsnePoint(b.dataset.outCity, true);
+          jumpToTsneSection();
+        };
+      });
+    } else {
+      const outs = summary.outliers?.diseases || [];
+      outStrip.innerHTML =
+        `<strong>Sample HDBSCAN Outlier Conditions (rare multi-system profiles):</strong> ` +
+        outs.map(o => `<button class="dm-outlier-chip" data-out-dis="${esc(o.disease)}">${esc(o.disease)} (${o.symptom_count} sym)</button>`).join("");
+      $$(".dm-outlier-chip", outStrip).forEach(b => {
+        b.onclick = () => {
+          if (tsneState.mode !== "diseases") setTsneMode("diseases");
+          setTsneProjection("umap");
+          tsneState.colorBy = "hdbscan";
+          if ($("#tsneColorBy")) $("#tsneColorBy").value = "hdbscan";
+          applyTsneColors(); paintTsneLegend();
+          const hit = tsneState.points.find(p => p.searchKey === norm(b.dataset.outDis));
+          if (hit) selectTsnePoint(hit.id, true);
+          jumpToTsneSection();
+        };
+      });
+    }
+  }
+}
+
+function paintDmAssocBench() {
+  const host = $("#dmAssocBench");
+  const rows = data?.dm_summary?.association?.benchmark || [];
+  if (!host || !rows.length) return;
+  const maxMs = Math.max(...rows.flatMap(r => [r.apriori_ms, r.fpgrowth_ms]), 1);
+  // Display 5 representative thresholds (1.0%, 1.5%, 2.0%, 3.0%, 5.0%)
+  const pick = rows.filter(r => [1.0, 1.5, 2.0, 3.0, 5.0].includes(r.min_support_pct));
+  host.innerHTML = pick.map(r => {
+    const wAp = Math.max(4, (r.apriori_ms / maxMs) * 100);
+    const wFp = Math.max(4, (r.fpgrowth_ms / maxMs) * 100);
+    const winner = r.fpgrowth_ms <= r.apriori_ms ? `FP-Growth ${r.speedup.toFixed(2)}× faster` : `Tiny candidate set`;
+    return `<div class="dm-bench-row">` +
+      `<div class="dm-bench-head"><strong>min_support = ${r.min_support_pct.toFixed(1)}%</strong><span>${fmt(r.itemsets)} itemsets · ${fmt(r.rules_lift_1_5)} rules · ${winner}</span></div>` +
+      `<div class="dm-bench-bars">` +
+        `<div class="dm-bar-line"><span>Apriori</span><div class="dm-bar-track"><span class="dm-bar-fill apriori" style="width:${wAp.toFixed(1)}%"></span></div><span class="dm-bar-ms">${r.apriori_ms.toFixed(1)}ms</span></div>` +
+        `<div class="dm-bar-line"><span>FP-Growth</span><div class="dm-bar-track"><span class="dm-bar-fill fpgrowth" style="width:${wFp.toFixed(1)}%"></span></div><span class="dm-bar-ms">${r.fpgrowth_ms.toFixed(1)}ms</span></div>` +
+      `</div></div>`;
+  }).join("");
+}
+
+function paintDmRules() {
+  const tbody = $("#dmRulesBody");
+  const rules = data?.dm_summary?.association?.top_rules || [];
+  if (!tbody || !rules.length) return;
+  const minLift = Number($("#dmMinLift")?.value || 3.0);
+  const q = norm($("#dmRuleSearch")?.value || "");
+
+  const filtered = rules.filter(r => {
+    if (r.lift < minLift) return false;
+    if (q && !norm(r.antecedents).includes(q) && !norm(r.consequents).includes(q) && !norm(r.specialist).includes(q)) return false;
+    return true;
+  }).slice(0, 24);
+
+  tbody.innerHTML = filtered.map(r => {
+    const gapTxt = r.missing_cities > 0 ? `${r.specialist} · missing in ${r.missing_cities}` : r.specialist;
+    return `<tr>` +
+      `<td><div class="dm-rule-expr">${esc(r.antecedents)}<span class="dm-rule-arrow">→</span>${esc(r.consequents)}</div></td>` +
+      `<td class="num">${(r.support * 100).toFixed(1)}%</td>` +
+      `<td class="num">${(r.confidence * 100).toFixed(0)}%</td>` +
+      `<td class="num"><span class="dm-lift-badge">${r.lift.toFixed(2)}×</span></td>` +
+      `<td class="num">${r.conviction.toFixed(2)}</td>` +
+      `<td><button class="dm-spec-btn" data-dm-spec="${esc(r.specialist_slug)}">${esc(gapTxt)}</button></td>` +
+      `</tr>`;
+  }).join("") || `<tr><td colspan="6" style="text-align:center;padding:18px;color:var(--text-3)">No rules match that lift / symptom filter.</td></tr>`;
+
+  $$(".dm-spec-btn", tbody).forEach(btn => {
+    btn.onclick = () => {
+      $("#doctorCity").value = "All";
+      $("#doctorSpecialty").value = btn.dataset.dmSpec;
+      setView("finder");
+      paintDoctors();
+    };
+  });
+}
+
+function initDataMiningLab() {
+  ["#navMining", "#jumpToMiningBtn"].forEach(sel => {
+    const el = $(sel);
+    if (el) el.onclick = jumpToMiningSection;
+  });
+  $$("[data-dm-cluster-mode]").forEach(btn => {
+    btn.onclick = () => {
+      dmClusterMode = btn.dataset.dmClusterMode;
+      paintDmClusterTable();
+    };
+  });
+  $("#dmMinLift")?.addEventListener("change", paintDmRules);
+  $("#dmRuleSearch")?.addEventListener("input", paintDmRules);
+
+  paintDmClusterTable();
+  paintDmAssocBench();
+  paintDmRules();
+}
 
 async function start() {
   initTheme();
@@ -1066,6 +2461,8 @@ async function start() {
     buildSpecialtyMedians();
     fillFilters();
     paintOverview();
+    initTsne3D();
+    initDataMiningLab();
     paintDoctors();
     initScrollReveal();
   } catch (err) {

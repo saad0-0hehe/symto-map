@@ -38,6 +38,12 @@ def build_symptom_companions():
         out[s] = [{"symptom": k, "shared_diseases": v} for k, v in top]
     return out
 
+def read_json(name):
+    path = DATA / f"{name}.json"
+    if not path.exists():
+        return {}
+    return json.loads(path.read_text(encoding="utf-8"))
+
 # Load the public snapshot once when the local app starts.
 PAYLOAD = {
     "cities": read_table("dim_cities"),
@@ -52,6 +58,8 @@ PAYLOAD = {
     "symptoms": read_table("dim_symptoms"),
     "public_facilities": read_table("city_public_facilities"),
     "symptom_companions": build_symptom_companions(),
+    "tsne_meta": read_json("tsne_3d_meta"),
+    "dm_summary": read_json("dm_mining_summary"),
 }
 
 class DashboardHandler(BaseHTTPRequestHandler):

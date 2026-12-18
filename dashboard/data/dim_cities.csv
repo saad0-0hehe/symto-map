@@ -1,39 +1,39 @@
-﻿city,cluster,total_listed_doctors,specialties_covered,city_display,province,latitude,longitude,country,city_tier,missing_common_specialties,median_fee_pkr,avg_fee_pkr,doctors_per_specialty
-karachi,0,12615,128,Karachi,Sindh,24.8607,67.00109999999999,Pakistan,Tier 1: Major Hub,0,2000,2188,98.59999999999999
-lahore,0,11316,142,Lahore,Punjab,31.5204,74.3587,Pakistan,Tier 1: Major Hub,1,3000,3051,79.7
-islamabad,0,5049,117,Islamabad,ICT,33.6844,73.0479,Pakistan,Tier 1: Major Hub,0,2500,2706,43.2
-rawalpindi,0,3226,103,Rawalpindi,Punjab,33.5651,73.01690000000001,Pakistan,Tier 1: Major Hub,0,2000,2020,31.3
-faisalabad,0,2509,86,Faisalabad,Punjab,31.4504,73.13500000000001,Pakistan,Tier 1: Major Hub,0,1500,1690,29.2
-multan,0,2110,102,Multan,Punjab,30.1575,71.5249,Pakistan,Tier 1: Major Hub,0,1900,1955,20.7
-peshawar,0,2078,93,Peshawar,KPK,34.0151,71.5249,Pakistan,Tier 1: Major Hub,0,1500,1711,22.3
-hyderabad,1,830,59,Hyderabad,Sindh,25.396,68.3578,Pakistan,Tier 2: Regional City,1,1250,1407,14.1
-quetta,1,724,59,Quetta,Balochistan,30.1798,66.97499999999999,Pakistan,Tier 2: Regional City,0,1000,1122,12.3
-gujranwala,1,527,54,Gujranwala,Punjab,32.1877,74.19450000000001,Pakistan,Tier 2: Regional City,0,1500,1807,9.800000000000001
-bahawalpur,1,294,41,Bahawalpur,Punjab,29.3956,71.6836,Pakistan,Tier 2: Regional City,3,1250,1511,7.2
-sargodha,1,254,35,Sargodha,Punjab,32.074,72.6861,Pakistan,Tier 2: Regional City,1,1500,1634,7.3
-sialkot,1,218,45,Sialkot,Punjab,32.4945,74.52290000000001,Pakistan,Tier 2: Regional City,0,1750,1983,4.8
-gujrat,1,149,34,Gujrat,Punjab,32.5731,74.075,Pakistan,Tier 2: Regional City,1,1500,1777,4.4
-sahiwal,1,103,30,Sahiwal,Punjab,30.6682,73.1114,Pakistan,Tier 2: Regional City,7,1550,1903,3.4
-mardan,1,86,28,Mardan,KPK,34.1989,72.0231,Pakistan,Tier 2: Regional City,5,1000,1395,3.1
-abbottabad,1,76,26,Abbottabad,KPK,34.1688,73.22150000000001,Pakistan,Tier 2: Regional City,4,1500,1794,2.9
-rahim-yar-khan,1,69,13,Rahim Yar Khan,Punjab,28.4212,70.2989,Pakistan,Tier 2: Regional City,11,1000,1276,5.3
-jhelum,1,65,18,Jhelum,Punjab,32.9425,73.7257,Pakistan,Tier 2: Regional City,7,1250,1561,3.6
-okara,1,59,21,Okara,Punjab,30.8081,73.44580000000001,Pakistan,Tier 2: Regional City,7,1500,1912,2.8
-kasur,1,55,20,Kasur,Punjab,31.1179,74.4408,Pakistan,Tier 2: Regional City,5,1500,1819,2.8
-dera-ghazi-khan,1,51,16,Dera Ghazi Khan,Punjab,30.0489,70.6455,Pakistan,Tier 2: Regional City,9,1250,1757,3.2
-toba-tek-singh,1,48,17,Toba Tek Singh,Punjab,30.9709,72.48260000000001,Pakistan,Tier 2: Regional City,8,1250,1619,2.8
-chakwal,1,39,13,Chakwal,Punjab,32.9328,72.863,Pakistan,Tier 2: Regional City,10,1250,1318,3
-wah-cantt,1,39,15,Wah Cantt,Punjab,33.7715,72.75109999999999,Pakistan,Tier 2: Regional City,11,1675,1739,2.6
-nowshera,1,38,13,Nowshera,KPK,34.0153,71.9747,Pakistan,Tier 2: Regional City,13,1000,1230,2.9
-muzaffargarh,1,34,10,Muzaffargarh,Punjab,30.0703,71.19329999999999,Pakistan,Tier 2: Regional City,11,1000,1658,3.4
-jhang,1,29,9,Jhang,Punjab,31.2681,72.3181,Pakistan,Tier 2: Regional City,13,1050,1318,3.2
-haripur,1,28,8,Haripur,KPK,33.9946,72.9106,Pakistan,Tier 2: Regional City,17,1200,2009,3.5
-khanewal,1,28,9,Khanewal,Punjab,30.3017,71.93210000000001,Pakistan,Tier 2: Regional City,14,1200,1308,3.1
-mandi-bahauddin,1,26,11,Mandi Bahauddin,Punjab,32.5861,73.49169999999999,Pakistan,Tier 2: Regional City,13,1000,1260,2.4
-hafizabad,1,18,7,Hafizabad,Punjab,32.0709,73.688,Pakistan,Tier 2: Regional City,15,1000,1839,2.6
-swabi,1,17,6,Swabi,KPK,34.1201,72.46980000000001,Pakistan,Tier 2: Regional City,15,1250,1489,2.8
-bahawalnagar,1,16,5,Bahawalnagar,Punjab,29.9987,73.25360000000001,Pakistan,Tier 2: Regional City,17,1000,945,3.2
-ferozewala,1,11,4,Ferozewala,Punjab,31.6939,74.29810000000001,Pakistan,Tier 2: Regional City,17,500,671,2.8
-gojra,1,11,5,Gojra,Punjab,31.1493,72.6832,Pakistan,Tier 2: Regional City,17,1250,1788,2.2
-mansehra,1,11,5,Mansehra,KPK,34.3313,73.19799999999999,Pakistan,Tier 2: Regional City,16,1500,1603,2.2
-ali-pur,1,6,3,Ali Pur,Punjab,29.3833,70.91670000000001,Pakistan,Tier 2: Regional City,18,1000,1122,2
+city,cluster,total_listed_doctors,specialties_covered,city_display,province,latitude,longitude,country,city_tier,missing_common_specialties,median_fee_pkr,avg_fee_pkr,doctors_per_specialty,tsne_3d_1,tsne_3d_2,tsne_3d_3,pca_3d_1,pca_3d_2,pca_3d_3,umap_3d_1,umap_3d_2,umap_3d_3,ward_cluster,kmeans_cluster,dbscan_cluster,hdbscan_cluster,hdbscan_prob
+karachi,0,12615,128,Karachi,Sindh,24.8607,67.0011,Pakistan,Tier 1: Major Hub,0,2000,2188,98.6,-127.7255,-63.9059,56.8993,8.5834,-2.7277,2.0719,13.1552,4.1904,12.4206,0,0,-1,-1,0.0
+lahore,0,11316,142,Lahore,Punjab,31.5204,74.3587,Pakistan,Tier 1: Major Hub,1,3000,3051,79.7,-132.246,-35.4105,40.8375,7.6131,1.1932,0.1518,13.2126,3.9224,12.2597,0,0,-1,-1,0.0
+islamabad,0,5049,117,Islamabad,ICT,33.6844,73.0479,Pakistan,Tier 1: Major Hub,0,2500,2706,43.2,-114.4569,-5.9579,31.2605,6.2285,3.3568,1.7671,12.7626,4.0197,12.2941,0,0,-1,-1,0.0
+rawalpindi,0,3226,103,Rawalpindi,Punjab,33.5651,73.0169,Pakistan,Tier 1: Major Hub,0,2000,2020,31.3,-98.0351,-42.9879,24.6105,3.9767,-0.0072,-0.5667,13.1712,3.654,12.0177,2,2,0,0,0.96
+faisalabad,0,2509,86,Faisalabad,Punjab,31.4504,73.135,Pakistan,Tier 1: Major Hub,0,1500,1690,29.2,-66.0727,-36.8729,7.2759,3.0107,-1.2937,-1.064,13.395,3.9359,11.7173,2,2,0,0,1.0
+multan,0,2110,102,Multan,Punjab,30.1575,71.5249,Pakistan,Tier 1: Major Hub,0,1900,1955,20.7,-99.566,-47.549,-8.4914,2.8365,0.3409,-1.1834,12.9921,3.6854,11.7607,2,2,0,0,1.0
+peshawar,0,2078,93,Peshawar,KPK,34.0151,71.5249,Pakistan,Tier 1: Major Hub,0,1500,1711,22.3,-77.1619,-68.1585,5.9058,2.6886,-0.4235,-0.7268,12.8299,3.9731,11.5806,2,2,0,0,1.0
+hyderabad,1,830,59,Hyderabad,Sindh,25.396,68.3578,Pakistan,Tier 2: Regional City,1,1250,1407,14.1,-45.0838,-98.015,5.1928,1.4655,-0.594,-0.0923,12.757,4.4141,10.7499,2,2,-1,1,0.666
+quetta,1,724,59,Quetta,Balochistan,30.1798,66.975,Pakistan,Tier 2: Regional City,0,1000,1122,12.3,-15.313,-93.1937,-16.4013,0.2372,-0.6054,-0.9646,12.6496,4.7445,9.9889,2,2,1,1,0.731
+gujranwala,1,527,54,Gujranwala,Punjab,32.1877,74.1945,Pakistan,Tier 2: Regional City,0,1500,1807,9.8,-18.3367,-61.4788,32.7789,1.2599,-0.4035,-1.3616,13.5932,4.1966,10.819,2,2,1,1,0.925
+bahawalpur,1,294,41,Bahawalpur,Punjab,29.3956,71.6836,Pakistan,Tier 2: Regional City,3,1250,1511,7.2,5.6424,-72.0726,8.7142,0.1672,-0.5657,-0.9227,13.2267,4.679,9.8891,1,2,1,1,0.929
+sargodha,1,254,35,Sargodha,Punjab,32.074,72.6861,Pakistan,Tier 2: Regional City,1,1500,1634,7.3,38.165,-71.5536,26.5974,-0.1752,0.2731,-1.3938,13.635,4.3152,9.2893,1,2,1,1,1.0
+sialkot,1,218,45,Sialkot,Punjab,32.4945,74.5229,Pakistan,Tier 2: Regional City,0,1750,1983,4.8,-3.5791,-79.4201,52.5962,0.9172,0.3681,-1.2768,13.8333,4.373,10.2996,2,2,1,1,0.925
+gujrat,1,149,34,Gujrat,Punjab,32.5731,74.075,Pakistan,Tier 2: Regional City,1,1500,1777,4.4,-37.9228,-88.8717,50.296,0.8897,-0.3002,-0.4724,13.3501,4.3849,10.447,2,2,1,1,0.818
+sahiwal,1,103,30,Sahiwal,Punjab,30.6682,73.1114,Pakistan,Tier 2: Regional City,7,1550,1903,3.4,82.4176,-41.6713,8.9911,-0.8514,1.0662,-0.5989,13.6797,4.0697,8.6011,1,1,1,1,1.0
+mardan,1,86,28,Mardan,KPK,34.1989,72.0231,Pakistan,Tier 2: Regional City,5,1000,1395,3.1,24.0897,-35.9678,-18.4513,-1.0616,-0.3446,-0.5407,12.9083,4.7743,8.385,1,1,1,1,0.99
+abbottabad,1,76,26,Abbottabad,KPK,34.1688,73.2215,Pakistan,Tier 2: Regional City,4,1500,1794,2.9,89.7726,-17.7252,-43.8528,-0.7121,1.1313,-0.3059,13.3781,5.0013,8.1337,1,1,1,1,0.952
+rahim-yar-khan,1,69,13,Rahim Yar Khan,Punjab,28.4212,70.2989,Pakistan,Tier 2: Regional City,11,1000,1276,5.3,3.6693,41.5992,26.992,-1.4379,-1.0218,-0.206,13.8469,4.2365,7.0011,1,1,1,1,1.0
+jhelum,1,65,18,Jhelum,Punjab,32.9425,73.7257,Pakistan,Tier 2: Regional City,7,1250,1561,3.6,65.4993,-9.2792,-56.6439,-1.0848,0.483,0.1796,13.1963,5.3268,7.78,1,1,1,1,0.952
+okara,1,59,21,Okara,Punjab,30.8081,73.4458,Pakistan,Tier 2: Regional City,7,1500,1912,2.8,79.3807,-18.7345,31.3832,-0.9614,0.8098,-0.5812,13.8432,3.7977,8.356,1,1,1,1,1.0
+kasur,1,55,20,Kasur,Punjab,31.1179,74.4408,Pakistan,Tier 2: Regional City,5,1500,1819,2.8,62.4349,-45.5402,38.1801,-0.8996,0.5949,-0.8295,13.7648,3.9807,8.8049,1,1,1,1,1.0
+dera-ghazi-khan,1,51,16,Dera Ghazi Khan,Punjab,30.0489,70.6455,Pakistan,Tier 2: Regional City,9,1250,1757,3.2,46.3672,-5.1576,21.864,-1.2083,0.2608,-0.2382,13.4628,3.9869,7.9726,1,1,1,1,1.0
+toba-tek-singh,1,48,17,Toba Tek Singh,Punjab,30.9709,72.4826,Pakistan,Tier 2: Regional City,8,1250,1619,2.8,48.4513,-8.5282,-7.7016,-1.5229,0.4809,-0.2941,13.1831,4.3558,8.1194,1,1,1,1,1.0
+chakwal,1,39,13,Chakwal,Punjab,32.9328,72.863,Pakistan,Tier 2: Regional City,10,1250,1318,3.0,40.1623,30.2187,-43.4023,-1.9333,0.3567,0.147,13.4719,5.7733,6.9565,1,1,1,1,1.0
+wah-cantt,1,39,15,Wah Cantt,Punjab,33.7715,72.7511,Pakistan,Tier 2: Regional City,11,1675,1739,2.6,-45.8009,-68.5805,78.1883,0.7833,-1.2037,0.7112,13.339,4.1073,10.2243,2,2,-1,-1,0.0
+nowshera,1,38,13,Nowshera,KPK,34.0153,71.9747,Pakistan,Tier 2: Regional City,13,1000,1230,2.9,19.6421,48.3438,-57.9996,-2.3551,0.0573,0.4173,13.1245,5.4969,6.6513,1,1,1,1,1.0
+muzaffargarh,1,34,10,Muzaffargarh,Punjab,30.0703,71.1933,Pakistan,Tier 2: Regional City,11,1000,1658,3.4,27.133,23.6313,34.7756,-1.487,-0.4301,-0.0951,13.8339,4.0251,7.3874,1,1,1,1,1.0
+jhang,1,29,9,Jhang,Punjab,31.2681,72.3181,Pakistan,Tier 2: Regional City,13,1050,1318,3.2,-8.3962,73.3142,-36.2891,-2.5381,0.0711,0.0927,13.4982,4.8947,6.4546,1,1,1,1,1.0
+haripur,1,28,8,Haripur,KPK,33.9946,72.9106,Pakistan,Tier 2: Regional City,17,1200,2009,3.5,52.2843,142.9157,-5.3539,-1.7943,1.159,1.3148,13.1518,5.7777,5.8405,1,1,1,1,1.0
+khanewal,1,28,9,Khanewal,Punjab,30.3017,71.9321,Pakistan,Tier 2: Regional City,14,1200,1308,3.1,2.3407,58.6601,-9.9097,-1.9193,-0.345,0.3787,13.7634,4.8291,6.7773,1,1,1,1,1.0
+mandi-bahauddin,1,26,11,Mandi Bahauddin,Punjab,32.5861,73.4917,Pakistan,Tier 2: Regional City,13,1000,1260,2.4,5.8864,19.2389,-61.2925,-1.9011,-0.3637,0.7356,13.2695,5.5255,7.1138,1,1,1,1,1.0
+hafizabad,1,18,7,Hafizabad,Punjab,32.0709,73.688,Pakistan,Tier 2: Regional City,15,1000,1839,2.6,37.0227,85.7685,-97.5245,-2.4705,1.0689,0.8343,12.7961,5.712,5.7311,1,1,1,1,1.0
+swabi,1,17,6,Swabi,KPK,34.1201,72.4698,Pakistan,Tier 2: Regional City,15,1250,1489,2.8,33.7218,84.7014,-52.1436,-2.371,0.5455,0.672,13.0708,5.2531,6.1722,1,1,1,1,1.0
+bahawalnagar,1,16,5,Bahawalnagar,Punjab,29.9987,73.2536,Pakistan,Tier 2: Regional City,17,1000,945,3.2,-2.3284,93.2218,5.3266,-2.6781,-0.8971,0.6554,13.9627,4.5554,6.287,1,1,1,1,1.0
+ferozewala,1,11,4,Ferozewala,Punjab,31.6939,74.2981,Pakistan,Tier 2: Regional City,17,500,671,2.8,-42.3356,95.8698,19.2835,-2.4326,-2.405,1.0211,14.1727,4.5373,6.69,1,1,-1,-1,0.0
+gojra,1,11,5,Gojra,Punjab,31.1493,72.6832,Pakistan,Tier 2: Regional City,17,1250,1788,2.2,42.7012,103.2862,-22.8737,-2.1621,0.5742,0.8745,12.9055,5.2286,5.8076,1,1,1,1,1.0
+mansehra,1,11,5,Mansehra,KPK,34.3313,73.198,Pakistan,Tier 2: Regional City,16,1500,1603,2.2,43.3519,113.2488,-53.8286,-2.2417,0.8946,0.8596,13.1957,5.3261,5.4968,1,1,1,1,1.0
+ali-pur,1,6,3,Ali Pur,Punjab,29.3833,70.9167,Pakistan,Tier 2: Regional City,18,1000,1122,2.0,82.9659,75.6678,-1.9259,-2.458,-1.1543,0.8303,14.2788,4.1757,6.4345,1,1,1,1,1.0

@@ -1,0 +1,44 @@
+{
+  "diseases": {
+    "name": "3D t-SNE",
+    "n_samples": 1248,
+    "n_features": 193,
+    "pca_components": 30,
+    "pca_variance_pct": 61.5,
+    "perplexity": 35,
+    "kl_divergence": 0.9138,
+    "runtime_ms": 24800.0,
+    "sil_hdbscan": 0.056,
+    "pipeline": "193 binary symptoms -> L2 normalize -> PCA(30) -> 3D t-SNE",
+    "strength": "Preserves tight local symptom neighborhoods; exaggerates separation between close conditions.",
+    "features": [
+      "193 canonicalized clinical symptom indicators (Wikidata, NHS, MedlinePlus)",
+      "L2 row normalization (balances conditions with 2 vs 14+ symptoms)",
+      "30-component PCA pre-projection before 3D t-SNE (perplexity = 35)"
+    ]
+  },
+  "cities": {
+    "name": "3D t-SNE",
+    "n_samples": 38,
+    "n_features": 11,
+    "perplexity": 6,
+    "kl_divergence": 0.3007,
+    "sil_tier": 0.308,
+    "pipeline": "11 healthcare & census features -> Z-score -> Exact 3D t-SNE",
+    "strength": "Highlights local city-to-city access similarity across fees, gaps, and mapped infrastructure.",
+    "silhouette_tier": 0.308,
+    "features": [
+      "Log Listed Doctors (Oladoc)",
+      "Specialties Covered",
+      "Missing Common Specialties",
+      "Median Consultation Fee (PKR)",
+      "Average Consultation Fee (PKR)",
+      "Doctors per Specialty",
+      "Log 2023 District Population (PBS)",
+      "Log Mapped Health Facilities (HOT OSM)",
+      "Log Mapped Hospitals (HOT OSM)",
+      "Listed Doctors per 100k Residents",
+      "Mapped Facilities per 100k Residents"
+    ]
+  }
+}
